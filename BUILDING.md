@@ -10,9 +10,10 @@ The `Build Android APK` workflow is manual and uses a **self-hosted Linux x64 ru
 stay on your machine. GitHub-hosted runners do not have these files. The generated APK contains code derived from the
 game, so the workflow keeps it on the runner and does not upload it as an Actions artifact.
 
-Configure the runner with the labels `self-hosted`, `linux`, `x64`, and `android`. Install Java 17 and Android SDK
-platform `android-35`, build-tools `35.0.0`, and NDK `28.2.13676358`. In the repository's **Settings → Secrets and
-variables → Actions → Variables**, set:
+Use a dedicated runner with the labels `self-hosted`, `linux`, `x64`, and `android`. Keep it limited to trusted code:
+the workflow only runs from `main`, and should not be changed to run untrusted pull requests. Install Java 17 and
+Android SDK platform `android-35`, build-tools `35.0.0`, and NDK `28.2.13676358`. In the repository's **Settings →
+Secrets and variables → Actions → Variables**, set:
 
 - `ANDROID_HOME`: the Android SDK path on the runner.
 - `SMO_DUMP_PATH`: path to your own base game dump directory, on the runner.

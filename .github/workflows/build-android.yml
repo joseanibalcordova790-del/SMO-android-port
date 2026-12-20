@@ -21,6 +21,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     name: Build (${{ inputs.abi }})
     runs-on: [self-hosted, linux, x64, android]
     timeout-minutes: 360
