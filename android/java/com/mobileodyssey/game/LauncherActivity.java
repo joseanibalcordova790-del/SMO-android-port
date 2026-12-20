@@ -18,6 +18,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.util.Log;
 import android.provider.DocumentsContract;
 import android.view.Gravity;
 import android.view.InputDevice;
@@ -48,6 +49,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class LauncherActivity extends Activity {
+    private static final String LOG_TAG = "smo";
     static final int BG = 0xFF101318, CARD = 0xFF1B2029, CARD2 = 0xFF242A35, TEXT = 0xFFECEFF4, DIM = 0xFF9AA3B2,
                      ACCENT = 0xFFE5393B, ACCENT2 = 0xFF3B82F6, OK = 0xFF34C77B, WARN = 0xFFF5A524;
     static final int REQ_GAME = 1, REQ_DRIVER = 2, REQ_MOD = 3, REQ_KEYS = 4, REQ_PACKAGE = 5, REQ_SAVE_OUT = 6, REQ_SAVE_IN = 7, REQ_LOGS = 8, REQ_BENCH = 9;
@@ -65,6 +67,7 @@ public class LauncherActivity extends Activity {
         root = getExternalFilesDir(null);
         config = new File(root, "config");
         config.mkdirs();
+        Log.i(LOG_TAG, "launcher created; version=" + appVersion() + ", data=" + root);
         {   /* 0.2.8: "30 fps, full speed" (frame_rate = 30) is gone; the same is the FPS limit at 30 with Steady game speed on */
             Ini g0 = new Ini(new File(config, "graphics.ini"));
             if ("30".equals(g0.get("frame_rate", "60").trim())) {
@@ -127,11 +130,15 @@ public class LauncherActivity extends Activity {
         if (i == null || !i.getBooleanExtra(EXTRA_RESTART, false)) return;
         i.removeExtra(EXTRA_RESTART);
         long t0 = android.os.SystemClock.uptimeMillis();
+        Log.i(LOG_TAG, "game restart requested; waiting for game process to exit");
         android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
         h.post(new Runnable() {
             @Override public void run() {
                 if (isFinishing()) return;
-                if (gameProcessAlive() && android.os.SystemClock.uptimeMillis() - t0 < 8000) { h.postDelayed(this, 100); return; }
+                long waited = android.os.SystemClock.uptimeMillis() - t0;
+                if (gameProcessAlive() && waited < 8000) { h.postDelayed(this, 100); return; }
+                if (waited >= 8000) Log.w(LOG_TAG, "game process still alive after restart wait; starting another activity");
+                else Log.i(LOG_TAG, "game process exited after " + waited + " ms; restarting");
                 startActivity(new Intent(LauncherActivity.this, GameActivity.class));
             }
         });
@@ -1123,8 +1130,18 @@ public class LauncherActivity extends Activity {
     void background(String what, Work w, Runnable done) {
         AlertDialog d = new AlertDialog.Builder(this).setMessage(what).setCancelable(false).show();
         new Thread(() -> {
+            long started = android.os.SystemClock.elapsedRealtime();
+            Log.i(LOG_TAG, "background operation started: " + what);
             String err = null;
-            try { w.run(); } catch (Exception e) { err = e.getMessage(); }
+            try {
+                w.run();
+                Log.i(LOG_TAG, "background operation completed: " + what + ", duration_ms="
+                        + (android.os.SystemClock.elapsedRealtime() - started));
+            } catch (Exception e) {
+                err = e.getMessage();
+                Log.e(LOG_TAG, "background operation failed: " + what + ", duration_ms="
+                        + (android.os.SystemClock.elapsedRealtime() - started), e);
+            }
             final String fe = err;
             runOnUiThread(() -> { dismissSafely(d); if (isFinishing() || isDestroyed()) return; if (fe != null) toast("Failed: " + fe); done.run(); });
         }).start();

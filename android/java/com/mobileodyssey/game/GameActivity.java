@@ -17,6 +17,7 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.app.NativeActivity;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
@@ -28,6 +29,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 public class GameActivity extends NativeActivity {
+    private static final String LOG_TAG = "smo";
     native void nativeHold(boolean on);                    /* android_main.c: the game stands still (as in the menus) */
     native void nativeBattery(int temp10, int level, boolean charging);      /* 0.5.3: the performance overlay's battery item (android_ovstats.c) */
     native void nativeQuiesce();                           /* android_main.c: waits for a save in progress, then no more file writes */
@@ -41,6 +43,7 @@ public class GameActivity extends NativeActivity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        Log.i(LOG_TAG, "game activity created; process=" + android.os.Process.myPid());
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);      /* a first start, a cutscene, a controller: no touches for minutes */
         /* Heat (2026-11-03): every touch raised the display to 120 Hz for as long as fingers were on it (Samsung, Android
          * 16: the touch controls kept it there for whole sessions), whatever rate the game asks for (android_main.c). The
@@ -198,6 +201,7 @@ public class GameActivity extends NativeActivity {
      * path): the next start makes its pipelines from it instead of from nothing. */
     @Override protected void onStop() {
         super.onStop();
+        Log.i(LOG_TAG, "game activity stopped; leaving=" + leaving);
         if (!leaving) new Thread(() -> nativeSaveCache(false), "smo-pcache").start();
     }
     @Override public void onWindowFocusChanged(boolean focus) {
@@ -209,6 +213,7 @@ public class GameActivity extends NativeActivity {
     /* 0.5.3: called by the game's render thread when the benchmark has its result (smo_bench.c): the normal way out, back to the
      * launcher, which puts the save back and shows the result (LauncherActivity.benchFinish) */
     public void benchDone() {
+        Log.i(LOG_TAG, "benchmark completed; returning to launcher");
         runOnUiThread(() -> { if (!isFinishing() && !leaving) leave(false); });
     }
     public void askExit() {
@@ -221,9 +226,13 @@ public class GameActivity extends NativeActivity {
     private boolean leaving;
     void leave(boolean restart) {
         leaving = true;
+        long started = android.os.SystemClock.elapsedRealtime();
+        Log.i(LOG_TAG, "game exit started; restart=" + restart);
         new Thread(() -> {
             nativeQuiesce();
             nativeSaveCache(true);
+            Log.i(LOG_TAG, "game save/cache shutdown completed; duration_ms="
+                    + (android.os.SystemClock.elapsedRealtime() - started));
             runOnUiThread(() -> {
                 if (restart) startActivity(new Intent(this, LauncherActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                                                .putExtra(LauncherActivity.EXTRA_RESTART, true));
