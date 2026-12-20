@@ -1,0 +1,116 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      abi:
+        description: Android target ABI
+        type: choice
+        required: true
+        default: arm64-v8a
+        options:
+          - arm64-v8a
+          - x86_64
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build (${{ inputs.abi }})
+    runs-on: [self-hosted, linux, x64, android]
+    timeout-minutes: 360
+    env:
+      ANDROID_HOME: ${{ vars.ANDROID_HOME }}
+      SMO_DUMP_PATH: ${{ vars.SMO_DUMP_PATH }}
+      SMO_PROD_KEYS_PATH: ${{ vars.SMO_PROD_KEYS_PATH }}
+      SMO_OUTPUT_DIR: ${{ vars.SMO_OUTPUT_DIR }}
+      ABI: ${{ inputs.abi }}
+      SMO_LAYOUT: android
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          clean: false
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Check local game files and Android toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${ANDROID_HOME:?Set the ANDROID_HOME repository variable to the SDK path on the self-hosted runner}"
+          : "${SMO_DUMP_PATH:?Set SMO_DUMP_PATH to your locally stored game dump directory}"
+          : "${SMO_PROD_KEYS_PATH:?Set SMO_PROD_KEYS_PATH to your locally stored prod.keys file}"
+          test -d "$SMO_DUMP_PATH"
+          test -r "$SMO_PROD_KEYS_PATH"
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/aapt2"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/zipalign"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          ndk="$ANDROID_HOME/ndk/28.2.13676358"
+          test -x "$ndk/ndk-build"
+          test -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+          test -d "$ndk/sources/third_party/shaderc"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=$ndk" >> "$GITHUB_ENV"
+
+      - name: Install Python build dependencies
+        run: python -m pip install pycryptodome lz4 zstandard capstone unicorn numpy Pillow PyYAML
+
+      - name: Extract game files from personal dump
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/setup.py --dump "$SMO_DUMP_PATH" --keys "$SMO_PROD_KEYS_PATH" --only extract
+          python scripts/setup.py --dump "$SMO_DUMP_PATH" --keys "$SMO_PROD_KEYS_PATH" --only romfs
+          python scripts/setup.py --dump "$SMO_DUMP_PATH" --keys "$SMO_PROD_KEYS_PATH" --only manual
+          python scripts/setup.py --only functions
+
+      - name: Generate Android game code and tables
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/lifter/recomp.py full
+          python tools/lifter/gen_tables.py
+          python tools/lifter/gen_sdktest.py
+          python tools/lifter/sdklift.py gen
+
+      - name: Build shader compiler
+        run: python tools/android/build_shaderc.py --out "$HOME/smo-shaderc"
+
+      - name: Compile game and Android runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/android/build_game.py 6 --abi "$ABI"
+          python tools/android/build_runtime.py --abi "$ABI" -j 4
+
+      - name: Package APK
+        run: python tools/android/build_apk.py --abi "$ABI"
+
+      - name: Keep APK on the self-hosted runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          output_dir="${SMO_OUTPUT_DIR:-$HOME/smo-apks}"
+          mkdir -p "$output_dir"
+          apk="build/android/smo-${ABI}.apk"
+          test -f "$apk"
+          cp "$apk" "$output_dir/smo-${ABI}-${GITHUB_RUN_NUMBER}.apk"
+          echo "APK saved on the runner at $output_dir/smo-${ABI}-${GITHUB_RUN_NUMBER}.apk"
